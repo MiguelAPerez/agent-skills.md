@@ -1,5 +1,5 @@
 ---
-name: ship
+name: ship-pr
 description: >-
   Ship a change as a pull request the safe way — branch off main, stage only the
   relevant files, sanity-check the diff, run the repo's build/tests, fill out the
