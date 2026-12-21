@@ -1,6 +1,6 @@
 ---
 name: epic-progress
-description: Draw an epic's or plan's progress as a visual progress bar in the chat, with each step's state taken from its issues and PRs. Use when the user asks for epic progress, a progress bar, "where are we on the epic", "how far along are we", "show the board/visual again", or types /epic-progress with an issue number or link. Works for any numbered list of steps, with or without a git server.
+description: Draw an epic's or plan's progress as a visual progress bar in the chat, with each step's state taken from its issues and PRs. Use when the user asks for epic progress, a progress bar, "where are we on the epic", "how far along are we", "show the board/visual again", or types /epic-progress with an issue number or link. Works for any numbered list of steps, with or without a git server. Also keeps the coordinating chat's title showing the same bar, e.g. "No server #1309 ■■■■▣□□□□□□□ 4/12".
 ---
 
 # Epic progress
@@ -116,8 +116,33 @@ for (const g of D.groups) {
 </script>
 ```
 
-With no `show_widget` tool in the session, write the same facts as text: one line per group such as `▓▓▒▒░░░░ 2 merged, 2 in a PR, 4 to do`, then a table of the steps.
+With no `show_widget` tool in the session, write the same facts as text: one line per group such as `■■▣▣□□□□ 2 merged, 2 in a PR, 4 to do` (the symbols in section 5), then a table of the steps.
 
 ## 4. Say what it means
 
 Under the drawing, write two or three sentences at most: the headline count, what is blocking the most steps, and the next thing to do. Don't repeat the rows. If a state couldn't be read, say which one instead of guessing.
+
+## 5. Put the bar in the chat's title
+
+The chat that coordinates the epic carries a one-line bar in its title, so its state shows in the sidebar. Every chat that uses this skill writes it the same way:
+
+```
+<name> #<number> <bar> <merged>/<total>
+<name> <bar> <merged>/<total>              (a plan with no issue)
+```
+
+For example: `No server #1309 ■■■■▣□□□□□□□ 4/12`.
+
+- **`<name>`:** the epic in at most three words, from its title. No "Epic" and no colon.
+- **`#<number>`:** the epic's issue number. Leave it out, with its space, when the plan has no issue.
+- **`<bar>`:** one symbol per step, in step order, every group included, with no spaces:
+  - `■` merged
+  - `▣` in a PR: `review` or `draft`
+  - `□` anything else: `doing` or `todo`
+- **`<merged>/<total>`:** the count of `■` over the number of steps.
+
+Set it with `set_session_title` on `"self"`:
+- whenever this skill runs in the coordinating chat;
+- in the same turn a step's PR opens, merges, or closes without merging (its `▣` goes back to `□`), even when no drawing was asked for.
+
+Rename only the chat that coordinates this epic. Never rename another session, or a chat about something else that merely looked at this epic's progress.
