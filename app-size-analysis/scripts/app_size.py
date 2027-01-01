@@ -13,6 +13,7 @@ import collections
 import glob
 import json
 import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -60,16 +61,17 @@ def kind_of(rel):
 
 
 def sections(binary):
-    """Section sizes of the first architecture, by name."""
+    """Section sizes by name, added up over every architecture in the file."""
     out, seg = {}, ""
-    for line in run("size", "-m", binary).splitlines():
+    for line in run("size", "-m", "-arch", "all", binary).splitlines():
         m = re.match(r"Segment (\S+): (\d+)", line)
         if m:
             seg = m.group(1)
             continue
         m = re.match(r"\s+Section (\S+): (\d+)", line)
         if m and "zerofill" not in line:
-            out[f"{seg},{m.group(1)}"] = int(m.group(2))
+            name = f"{seg},{m.group(1)}"
+            out[name] = out.get(name, 0) + int(m.group(2))
     return out
 
 
@@ -94,8 +96,19 @@ def group_of(path, root):
 
 def code_by_folder(dwarf, root):
     """Bytes of machine code per source folder, from the dSYM's address ranges."""
+    groups = collections.Counter()
+    subs = collections.defaultdict(collections.Counter)
+    files = collections.Counter()
+    # One architecture at a time: each numbers its compile units from zero.
+    for arch in run("lipo", "-archs", dwarf).split():
+        add_arch(dwarf, arch, root, groups, subs, files)
+    return groups, subs, files
+
+
+def add_arch(dwarf, arch, root, groups, subs, files):
+    """Add one architecture's code to the running totals."""
     units, cur = {}, None
-    for line in run("dwarfdump", "--debug-info", "-r", "0", dwarf).splitlines():
+    for line in run("dwarfdump", f"--arch={arch}", "--debug-info", "-r", "0", dwarf).splitlines():
         m = re.match(r"0x([0-9a-f]+): Compile Unit:", line)
         if m:
             cur = int(m.group(1), 16)
@@ -109,11 +122,8 @@ def code_by_folder(dwarf, root):
         m = re.search(r'DW_AT_comp_dir\s+\("(.*)"\)', line)
         if m:
             units[cur][1] = m.group(1)
-    groups = collections.Counter()
-    subs = collections.defaultdict(collections.Counter)
-    files = collections.Counter()
     cur = None
-    for line in run("dwarfdump", "--debug-aranges", dwarf).splitlines():
+    for line in run("dwarfdump", f"--arch={arch}", "--debug-aranges", dwarf).splitlines():
         m = re.search(r"cu_offset = 0x([0-9a-f]+)", line)
         if m:
             cur = int(m.group(1), 16)
@@ -129,7 +139,6 @@ def code_by_folder(dwarf, root):
         if sub:
             subs[group][sub] += size
         files[path] += size
-    return groups, subs, files
 
 
 def binary_report(path, name, dsyms, root, top):
@@ -181,6 +190,20 @@ def binary_report(path, name, dsyms, root, top):
             "sections_kb": {k: round(v / 1024) for k, v in sorted(secs.items(), key=lambda kv: -kv[1])[:12]}}
 
 
+def archived_app(archive):
+    """The app an archive ships: the one its Info.plist names, else the first by name."""
+    products = os.path.join(archive, "Products")
+    try:
+        with open(os.path.join(archive, "Info.plist"), "rb") as f:
+            named = plistlib.load(f)["ApplicationProperties"]["ApplicationPath"]
+        if os.path.isdir(os.path.join(products, named)):
+            return os.path.join(products, named)
+    except (OSError, KeyError, TypeError, plistlib.InvalidFileException):
+        pass
+    apps = sorted(glob.glob(os.path.join(glob.escape(products), "Applications", "*.app")))
+    return apps[0] if apps else None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("app", help="a .app bundle or an .xcarchive")
@@ -193,10 +216,9 @@ def main():
     app, dsyms = os.path.abspath(args.app.rstrip("/")), args.dsyms
     if app.endswith(".xcarchive"):
         dsyms = dsyms or os.path.join(app, "dSYMs")
-        apps = glob.glob(os.path.join(glob.escape(app), "Products", "Applications", "*.app"))
-        if not apps:
+        app = archived_app(app)
+        if not app:
             sys.exit("No .app in that archive.")
-        app = apps[0]
     dsyms = dsyms or os.path.dirname(app)
     root = os.path.realpath(args.root)
 
@@ -228,13 +250,14 @@ def main():
 
     code = sum(s for s, _, _ in binaries) + kinds["Extensions"] + kinds["Small binaries"]
     bundle = [{"label": n, "mb": mb(s), "kind": "code"} for s, _, n in binaries]
-    for label in ("Extensions", "Small binaries"):
-        if kinds[label] > 0.05 * MB:
-            bundle.append({"label": label, "mb": mb(kinds.pop(label)), "kind": "code"})
     small = 0
+    for label in ("Extensions", "Small binaries"):
+        v = kinds.pop(label, 0)
+        if v > 0.05 * MB:
+            bundle.append({"label": label, "mb": mb(v), "kind": "code"})
+        else:
+            small += v  # too small to draw: counted in "Other"
     for label, v in kinds.most_common():
-        if label in ("Extensions", "Small binaries"):
-            continue
         if v < 0.005 * total or label == "Other":
             small += v
         else:
