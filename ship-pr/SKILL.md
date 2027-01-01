@@ -98,5 +98,13 @@ Push the branch:
 git push -u origin "$(git branch --show-current)"
 ```
 
-Open the PR with the composed body via the platform's tooling. Report the PR
-number and URL back to the user.
+Open the PR with the composed body via the platform's tooling. **Open it as a
+draft when more pushes are clearly coming** (the user plans to test first, or
+iteration is expected before review) — repos often gate their expensive CI jobs
+on `draft == false`, so draft pushes are cheap. When it's time for review: mark
+it ready **and then push** (the final commit, or an empty one) — on Gitea,
+marking ready fires no CI event and the draft run's *skipped* required checks
+block the merge (details in `working-with-gitea`). A PR that ships finished
+work for immediate review opens non-draft, as before.
+
+Report the PR number and URL back to the user.

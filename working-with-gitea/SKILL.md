@@ -51,6 +51,26 @@ mcp__gitea__pull_request_write(
 )
 ```
 
+### Draft PRs: marking ready fires no CI run
+
+Pass `draft: true` to create a draft — a Gitea draft is just a `WIP:` title
+prefix. Open as a draft when more pushes are likely: repos that gate expensive
+CI jobs on `draft == false` (macOS builds, for example) then run only their
+cheap jobs on each draft push.
+
+Two measured facts (2026-11-04, probe repo) that make the *order* matter:
+
+- **Marking a draft ready triggers no `pull_request` event** — readiness is a
+  title edit (`method: "update"` with the un-prefixed title), so no CI run
+  starts.
+- The draft runs leave gated required checks reporting **skipped**, and Gitea
+  does **not** count a skipped check as passed — a PR marked ready with no
+  further push sits unmergeable behind green-looking CI.
+
+So always: mark ready, **then** push (the final commit, or
+`git commit --allow-empty -m "chore: trigger ci" && git push`) so a full run
+executes and the required checks go green.
+
 ## Fetching review feedback
 
 Gitea splits review feedback across three places. Pull all three — the real
